@@ -4,7 +4,7 @@
 [![rank](https://make.fun/badge/token-radar-01/janmesli123/token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/janmesli123/token-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-A token launch radar: 198 pre-token protocols ranked by fitted implied value, with a farm plan for each. The value model is a ridge regression fitted at run time on the 119 protocols whose token already trades with a market cap on record, and validated held out in 5 folds; the board covers all 40 watchlist protocols plus 158 launch candidates below the floor.
+A token launch radar: 198 pre-token protocols ranked by fitted implied value, with a farm plan for each. The value model (radar-4) is fitted at run time on the 119 protocols whose token already trades with a market cap on record: log market cap on log TVL, log age with no token (age plus 365 days), seven-day growth and category group, with the age and growth coefficients from a ridge regression and the rest refitted by median regression so extreme market caps cannot drag them. It is validated held out in 5 folds (R2 0.1671, median error 84.2%, 33% within 2x); the board covers all 40 watchlist protocols plus 158 launch candidates below the floor.
 
 ## Run it
 

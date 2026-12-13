@@ -1,4 +1,4 @@
-// Token Radar's dashboard, model radar-3. It reads window.RADAR (written beside dashboard/ by
+// Token Radar's dashboard, model radar-4. It reads window.RADAR (written beside dashboard/ by
 // main.ts) and renders the ranked board, a filterable table, a per-protocol detail drawer with the
 // fitted model's own inputs and the protocol's farm plan, and the model's held-out validation.
 // No network: every byte it shows is in data.js. The farm plan each row shows is the one
@@ -240,7 +240,7 @@
     var coefRows = [
       ['Intercept', m.intercept],
       ['log TVL', m.log_tvl],
-      ['log age (days + 30)', m.log_age],
+      ['log age (days + 365)', m.log_age],
       ['7-day growth (fraction)', m.growth]
     ];
     Object.keys(m.groups).forEach(function (g) { coefRows.push(['Group: ' + g, m.groups[g]]); });
@@ -251,11 +251,11 @@
     var maxTotal = groupBars.length ? groupBars[0].total : 1;
     return el('section', { class: 'panel model' },
       el('h2', { text: 'How implied value is fitted' }),
-      el('p', { class: 'sub', text: 'One ridge regression, fitted at run time on the ' + v.n_fit + ' protocols whose token already trades with a market cap on record. No protocol name is special-cased, and no row is hand-picked.' }),
+      el('p', { class: 'sub', text: 'A two-stage fit at run time on the ' + v.n_fit + ' protocols whose token already trades with a market cap on record: a ridge regression sets the age and growth coefficients, then a median regression refits the level, the TVL slope and the group effects so a few extreme market caps cannot drag them. TVL, seven-day growth and age with no token all enter the value. No protocol name is special-cased, and no row is hand-picked.' }),
       el('div', { class: 'model-grid' },
         el('div', null,
           el('div', { class: 'formula' },
-            'log(market cap) = ' + m.intercept + ' + ' + m.log_tvl + ' x log(TVL) + ' + m.log_age + ' x log(age + 30) + ' + m.growth + ' x growth + group effect'
+            'log(market cap) = ' + m.intercept + ' + ' + m.log_tvl + ' x log(TVL) + ' + m.log_age + ' x log(age + 365) + ' + m.growth + ' x growth + group effect'
           ),
           el('div', { class: 'kv' }, coefRows.map(function (kv) {
             return el('div', null, el('span', { text: kv[0] }), el('b', { text: String(kv[1]) }));

@@ -1,7 +1,7 @@
-// Token Radar, model radar-3 (Node 22, standard library only).
+// Token Radar, model radar-4 (Node 22, standard library only).
 //
 // The program reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), fits the
-// ridge valuation model on the protocols whose token already trades (lib/model.ts: fitAndValidate),
+// two-stage valuation model on the protocols whose token already trades (lib/model.ts: fitAndValidate),
 // scores every launch candidate with it, writes the ranked board to /output/board.json, and copies
 // this repository's dashboard/ and screenshots/ to /output. Last, it writes /output/dossier.json,
 // the summary the judge reads, with the vendored make.fun library.

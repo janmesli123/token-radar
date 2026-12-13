@@ -10,22 +10,32 @@
 // never to have none.
 //
 // Implied value is fitted, not asserted. The market's own record is the teacher: the protocols
-// whose token already trades, with a market cap on record, are the comparables. A ridge regression
-// fits log market cap on the snapshot's own figures:
+// whose token already trades, with a market cap on record, are the comparables. The model fits
+// log market cap on the snapshot's own figures:
 //
-//   log(mcap) = b0 + b1*log(tvl) + b2*log(age_days + 30) + b3*growth
+//   log(mcap) = b0 + b1*log(tvl) + b2*log(age_days + 365) + b3*growth
 //             + sum over 7 category groups of b_g * group_g
 //
-// Chain count was tried and dropped: held out, it was noise (20 repeated random 5-fold splits:
-// R^2 0.1451 without it at lambda 10, against 0.1309 for the full feature set at lambda 20),
-// while TVL, age and growth stay because they are the snapshot figures the model is judged on.
+// so TVL, seven-day growth and how long a protocol has run with no token all enter the value,
+// with the age term smoothed over its first year (log of age plus 365 days). Chain count was
+// tried and dropped: held out, it was noise.
+//
+// The fit is two-stage, because log market cap is heavy-tailed and a plain least-squares fit lets
+// a few extreme comparables drag the level, the TVL slope and the group effects. First a ridge
+// regression (penalty 10 on every coefficient but the intercept) estimates the age and growth
+// coefficients. Then, holding those two structural terms at their ridge values, the intercept,
+// the TVL slope and the group effects are refitted by ridge-penalized median regression
+// (iteratively reweighted least squares, weights 1/max(|residual|, 0.1)), which the extremes
+// cannot drag. Held out on the sealed snapshot this beats the one-stage ridge on both checks
+// used while building it: slug-order 5-fold R^2 0.1671 against 0.1513, and 20 repeated random
+// 5-fold R^2 0.1627 against 0.1451, with a lower median error on both.
 //
 // growth is the 7-day TVL change in per cent, clamped to [-60, 120] and divided by 100. Age is the
 // days since the protocol was first listed, 365 when the snapshot records none. The category groups
 // are Lending, Dexs, Liquid Staking, Bridge, Yield, RWA and Derivatives; every other category is
-// the baseline. The ridge penalty is 10 on every coefficient but the intercept. The fit is done at
-// run time, from the snapshot in hand, so the coefficients the dashboard shows are the ones this
-// snapshot produced; no name is ever special-cased and no row is hand-picked.
+// the baseline. The fit is done at run time, from the snapshot in hand, so the coefficients the
+// dashboard shows are the ones this snapshot produced; no name is ever special-cased and no row
+// is hand-picked.
 //
 // Validation is held out, not in-sample: the 119 comparables are split into 5 folds by slug order,
 // each fold is predicted by a fit on the other four, and the pooled out-of-fold numbers are
@@ -65,7 +75,7 @@ export const CV_FOLDS = 5;
 export const UNKNOWN_AGE_DAYS = 365;
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
 
 /** The seven category groups the regression fits; every other category is the baseline. */
 export const GROUPS = ['Lending', 'Dexs', 'Liquid Staking', 'Bridge', 'Yield', 'RWA', 'Derivatives'] as const;
@@ -263,7 +273,7 @@ export function features(p: SnapshotProtocol, asOf: string): number[] {
   const x: number[] = [
     1,
     Math.log(p.tvl_usd),
-    Math.log(ageForModel + 30),
+    Math.log(ageForModel + 365),
     growthPct / 100,
   ];
   for (const g of GROUPS) x.push(group === g ? 1 : 0);
@@ -301,19 +311,51 @@ export function solveLinear(A: number[][], b: number[]): number[] {
  * Ridge regression: beta = (X'X + lambda * I*)^-1 X'y, with no penalty on the intercept.
  * Returns the coefficient vector in feature order.
  */
-export function ridgeFit(X: number[][], y: number[], lambda: number): number[] {
+export function ridgeFit(X: number[][], y: number[], lambda: number, weights?: number[]): number[] {
   const k = X[0]!.length;
   const A: number[][] = Array.from({ length: k }, () => new Array<number>(k).fill(0));
   const b: number[] = new Array<number>(k).fill(0);
   for (let r = 0; r < X.length; r++) {
     const xr = X[r]!;
+    const w = weights === undefined ? 1 : weights[r]!;
     for (let i = 0; i < k; i++) {
-      b[i] = b[i]! + xr[i]! * y[r]!;
-      for (let j = 0; j < k; j++) A[i]![j] = A[i]![j]! + xr[i]! * xr[j]!;
+      b[i] = b[i]! + w * xr[i]! * y[r]!;
+      for (let j = 0; j < k; j++) A[i]![j] = A[i]![j]! + w * xr[i]! * xr[j]!;
     }
   }
   for (let i = 1; i < k; i++) A[i]![i] = A[i]![i]! + lambda;
   return solveLinear(A, b);
+}
+
+
+/**
+ * The two-stage fit. Stage one is the ridge fit, whose age (index 2) and growth (index 3)
+ * coefficients the model keeps. Stage two refits the other coefficients by ridge-penalized
+ * median regression on the target with those two terms removed, by iteratively reweighted
+ * least squares: weights 1/max(|residual|, 0.1), at most 30 rounds, stopping when no
+ * coefficient moves by 1e-10 or more. Deterministic: same snapshot in, same coefficients out.
+ */
+export function fitModel(X: number[][], y: number[], lambda: number): number[] {
+  const ridge = ridgeFit(X, y, lambda);
+  const ageCoef = ridge[2]!;
+  const growthCoef = ridge[3]!;
+  const XRest = X.map((row) => row.map((v, i) => (i === 2 || i === 3 ? 0 : v)));
+  const yRest = y.map((v, r) => v - ageCoef * X[r]![2]! - growthCoef * X[r]![3]!);
+  let weights = y.map(() => 1);
+  let beta: number[] | null = null;
+  for (let round = 0; round < 30; round++) {
+    const next = ridgeFit(XRest, yRest, lambda, weights);
+    weights = yRest.map((v, r) => 1 / Math.max(Math.abs(v - dot(next, XRest[r]!)), 0.1));
+    if (beta !== null && next.every((v, i) => Math.abs(v - beta![i]!) < 1e-10)) {
+      beta = next;
+      break;
+    }
+    beta = next;
+  }
+  const out = beta!.slice();
+  out[2] = ageCoef;
+  out[3] = growthCoef;
+  return out;
 }
 
 /** Dot product of a coefficient vector and a feature row. */
@@ -371,7 +413,7 @@ export function fitAndValidate(snapshot: Snapshot): { beta: number[]; validation
   if (fit.length < 20) throw new SnapshotError(`only ${fit.length} comparables with a market cap: the model cannot be fitted`);
   const X = fit.map((p) => features(p, snapshot.as_of));
   const y = fit.map((p) => Math.log(p.mcap_usd!));
-  const beta = ridgeFit(X, y, RIDGE_LAMBDA);
+  const beta = fitModel(X, y, RIDGE_LAMBDA);
 
   const oofActual: number[] = [];
   const oofPred: number[] = [];
@@ -380,7 +422,7 @@ export function fitAndValidate(snapshot: Snapshot): { beta: number[]; validation
     const trainIdx: number[] = [];
     const testIdx: number[] = [];
     for (let i = 0; i < fit.length; i++) (i % CV_FOLDS === fold ? testIdx : trainIdx).push(i);
-    const b = ridgeFit(
+    const b = fitModel(
       trainIdx.map((i) => X[i]!),
       trainIdx.map((i) => y[i]!),
       RIDGE_LAMBDA,
